@@ -1,0 +1,6 @@
+{
+  "name": "AmanahROS — Sistem Pengurusan Dana & Agihan NGO",
+  "description": "Sistem pengurusan kutipan derma, penerima manfaat, dan agihan bantuan patuh piawaian tadbir urus ROS (Akta Pertubuhan 1966) untuk NGO di Malaysia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
