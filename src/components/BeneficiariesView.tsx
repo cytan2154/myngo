@@ -20,9 +20,11 @@ import {
   VerificationStatus,
 } from '../types/ngo';
 import {
+  formatBeneficiaryCategories,
   formatDateMY,
   formatICInput,
   formatRM,
+  getBeneficiaryCategories,
   getTodayISO,
   isValidIC,
   maskIC,
@@ -48,7 +50,7 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
   onViewHistory,
 }) => {
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<'Semua' | AsnafCategory>('Semua');
+  const [categoryFilters, setCategoryFilters] = useState<AsnafCategory[]>([]);
   const [statusFilter, setStatusFilter] = useState<'Semua' | VerificationStatus>('Semua');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingIc, setEditingIc] = useState<string | null>(null);
@@ -57,10 +59,22 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [category, setCategory] = useState<AsnafCategory>('B40');
+  const [selectedCategories, setSelectedCategories] = useState<AsnafCategory[]>(['B40']);
   const [verificationStatus, setVerificationStatus] =
     useState<VerificationStatus>('Dalam Semakan');
   const [error, setError] = useState('');
+
+  const toggleFormCategory = (cat: AsnafCategory) => {
+    setSelectedCategories((prev) =>
+      prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat]
+    );
+  };
+
+  const toggleFilterCategory = (cat: AsnafCategory) => {
+    setCategoryFilters((prev) =>
+      prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat]
+    );
+  };
 
   const aidStatsByIc = useMemo(() => {
     const map = new Map<string, { count: number; total: number }>();
@@ -79,7 +93,7 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
     setFullName('');
     setPhone('');
     setAddress('');
-    setCategory('B40');
+    setSelectedCategories(['B40']);
     setVerificationStatus('Dalam Semakan');
     setError('');
     setIsFormOpen(true);
@@ -91,7 +105,7 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
     setFullName(b.fullName);
     setPhone(b.phone);
     setAddress(b.address);
-    setCategory(b.category);
+    setSelectedCategories(getBeneficiaryCategories(b));
     setVerificationStatus(b.verificationStatus);
     setError('');
     setIsFormOpen(true);
@@ -134,6 +148,10 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
       setError('Sila masukkan Alamat / Mukim kediaman.');
       return;
     }
+    if (selectedCategories.length === 0) {
+      setError('Sila tanda sekurang-kurangnya satu Kategori Asnaf / Kelayakan.');
+      return;
+    }
 
     const existing = editingIc ? beneficiaries.find((b) => b.ic === editingIc) : undefined;
     onSaveBeneficiary(
@@ -142,7 +160,8 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
         fullName: fullName.trim(),
         phone: phone.trim(),
         address: address.trim(),
-        category,
+        category: selectedCategories[0],
+        categories: selectedCategories,
         verificationStatus,
         registeredDate: existing?.registeredDate || getTodayISO(),
         registrationSource: existing?.registrationSource || 'Berdaftar',
@@ -155,7 +174,9 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return beneficiaries.filter((b) => {
-      const matchCat = categoryFilter === 'Semua' || b.category === categoryFilter;
+      const bCats = getBeneficiaryCategories(b);
+      const matchCat =
+        categoryFilters.length === 0 || categoryFilters.some((cf) => bCats.includes(cf));
       const matchStatus = statusFilter === 'Semua' || b.verificationStatus === statusFilter;
       const matchQuery =
         !q ||
@@ -165,7 +186,7 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
         b.phone.toLowerCase().includes(q);
       return matchCat && matchStatus && matchQuery;
     });
-  }, [beneficiaries, search, categoryFilter, statusFilter]);
+  }, [beneficiaries, search, categoryFilters, statusFilter]);
 
   return (
     <div className="space-y-5">
@@ -283,23 +304,6 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">
-                Kategori Asnaf / Kelayakan
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as AsnafCategory)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-              >
-                {ASNAF_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
               <label className="block text-xs font-medium text-slate-700">Status Pengesahan</label>
               <select
                 value={verificationStatus}
@@ -312,6 +316,36 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="sm:col-span-3">
+              <label className="block text-xs font-medium text-slate-700">
+                Kategori Asnaf / Kelayakan <span className="text-rose-600">*</span>{' '}
+                <span className="font-normal text-slate-500">(boleh pilih lebih daripada satu)</span>
+              </label>
+              <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                {ASNAF_CATEGORIES.map((cat) => {
+                  const checked = selectedCategories.includes(cat);
+                  return (
+                    <label
+                      key={cat}
+                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
+                        checked
+                          ? 'border-teal-700 bg-teal-50 text-teal-950'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleFormCategory(cat)}
+                        className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span>{cat}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="sm:col-span-3">
@@ -347,46 +381,69 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
       )}
 
       {/* Search & Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full max-w-xs">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama, No. KP, atau mukim..."
-            className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-          />
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full max-w-xs">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama, No. KP, atau mukim..."
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            />
+          </div>
+
+          <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1">
+            {(['Semua', ...VERIFICATION_STATUSES] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`whitespace-nowrap shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  statusFilter === st
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value as 'Semua' | AsnafCategory)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-        >
-          <option value="Semua">Semua Kategori Asnaf</option>
-          {ASNAF_CATEGORIES.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
-
-        <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1">
-          {(['Semua', ...VERIFICATION_STATUSES] as const).map((st) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-500">Tapis Kategori:</span>
+          {ASNAF_CATEGORIES.map((cat) => {
+            const checked = categoryFilters.includes(cat);
+            return (
+              <label
+                key={cat}
+                className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  checked
+                    ? 'border-teal-700 bg-teal-50 text-teal-950'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleFilterCategory(cat)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                />
+                {cat}
+              </label>
+            );
+          })}
+          {categoryFilters.length > 0 && (
             <button
-              key={st}
               type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`whitespace-nowrap shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                statusFilter === st
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              onClick={() => setCategoryFilters([])}
+              className="text-xs font-medium text-teal-700 hover:text-teal-900"
             >
-              {st}
+              Semua
             </button>
-          ))}
+          )}
         </div>
       </div>
 
@@ -438,8 +495,8 @@ export const BeneficiariesView: React.FC<BeneficiariesViewProps> = ({
                           <span className="font-mono tabular-nums">{b.phone}</span> · {b.address}
                         </p>
                       </td>
-                      <td className="px-4 py-3.5 align-top whitespace-nowrap text-xs font-medium text-slate-700">
-                        {b.category}
+                      <td className="px-4 py-3.5 align-top text-xs font-medium text-slate-700 max-w-[200px]">
+                        {formatBeneficiaryCategories(b)}
                       </td>
                       <td className="px-4 py-3.5 align-top whitespace-nowrap">
                         {b.verificationStatus === 'Disahkan' ? (

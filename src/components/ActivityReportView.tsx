@@ -12,6 +12,7 @@ import {
 import { Campaign, NgoDatabase } from '../types/ngo';
 import {
   exportToCSV,
+  formatBeneficiaryCategories,
   formatDateMY,
   formatRM,
   maskIC,
@@ -113,7 +114,7 @@ export const ActivityReportView: React.FC<ActivityReportViewProps> = ({
         date: x.date,
         fullName: b?.fullName || 'Penerima Tidak Dijumpai',
         ic: x.beneficiaryIc || '-',
-        category: b?.category || '-',
+        category: b ? formatBeneficiaryCategories(b) : '-',
         aidForm: x.aidForm,
         amount: x.amount,
         notes: x.notes,

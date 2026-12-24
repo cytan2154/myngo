@@ -80,7 +80,8 @@ export interface Beneficiary {
   fullName: string;
   phone: string;
   address: string;
-  category: AsnafCategory;
+  category: AsnafCategory; // Primary category (kept for backwards compatibility)
+  categories?: AsnafCategory[]; // Multiple qualifying categories
   verificationStatus: VerificationStatus;
   registeredDate: string; // YYYY-MM-DD
   registrationSource?: RegistrationSource;

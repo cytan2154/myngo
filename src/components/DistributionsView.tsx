@@ -20,6 +20,7 @@ import {
 } from '../types/ngo';
 import {
   daysBetweenISO,
+  formatBeneficiaryCategories,
   formatDateMY,
   formatRM,
   generateNextId,
@@ -450,7 +451,7 @@ export const DistributionsView: React.FC<DistributionsViewProps> = ({
                       <option value="">-- Pilih penerima berdaftar --</option>
                       {filteredBeneficiaryOptions.map((b) => (
                         <option key={b.ic} value={b.ic}>
-                          {maskIC(b.ic, pdpaMode)} — {b.fullName} ({b.category})
+                          {maskIC(b.ic, pdpaMode)} — {b.fullName} ({formatBeneficiaryCategories(b)})
                         </option>
                       ))}
                     </select>

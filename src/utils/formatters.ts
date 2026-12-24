@@ -1,4 +1,4 @@
-import { NgoDatabase } from '../types/ngo';
+import { AsnafCategory, NgoDatabase } from '../types/ngo';
 
 export function formatRM(amount: number): string {
   const num = Number.isFinite(amount) ? amount : 0;
@@ -225,4 +225,21 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function getBeneficiaryCategories(b: {
+  category: AsnafCategory;
+  categories?: AsnafCategory[];
+}): AsnafCategory[] {
+  if (Array.isArray(b.categories) && b.categories.length > 0) {
+    return b.categories;
+  }
+  return [b.category];
+}
+
+export function formatBeneficiaryCategories(b: {
+  category: AsnafCategory;
+  categories?: AsnafCategory[];
+}): string {
+  return getBeneficiaryCategories(b).join(', ');
 }

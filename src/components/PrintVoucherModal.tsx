@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Printer, X } from 'lucide-react';
 import { Beneficiary, Campaign, Distribution, OrganizationProfile } from '../types/ngo';
-import { formatDateMY, formatRM, maskIC, numberToMalayWords } from '../utils/formatters';
+import {
+  formatBeneficiaryCategories,
+  formatDateMY,
+  formatRM,
+  maskIC,
+  numberToMalayWords,
+} from '../utils/formatters';
 
 interface PrintVoucherModalProps {
   distribution: Distribution | null;
@@ -162,7 +168,9 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
                   <td className="bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">
                     Kategori Asnaf / Kelayakan
                   </td>
-                  <td className="px-3 py-2 text-slate-900">{beneficiary?.category || '-'}</td>
+                  <td className="px-3 py-2 text-slate-900">
+                    {beneficiary ? formatBeneficiaryCategories(beneficiary) : '-'}
+                  </td>
                 </tr>
                 <tr>
                   <td className="bg-slate-50 px-3 py-2 text-xs font-medium text-slate-600">

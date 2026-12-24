@@ -13,6 +13,7 @@ import { NgoDatabase, OrganizationProfile } from '../types/ngo';
 import {
   downloadJSON,
   exportToCSV,
+  formatBeneficiaryCategories,
   formatDateMY,
   formatRM,
   getTodayISO,
@@ -109,7 +110,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         b.fullName,
         b.phone,
         b.address,
-        b.category,
+        formatBeneficiaryCategories(b),
         b.verificationStatus,
         formatDateMY(b.registeredDate),
       ])

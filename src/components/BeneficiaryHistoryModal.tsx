@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { Beneficiary, Campaign, Distribution } from '../types/ngo';
-import { formatDateMY, formatRM, maskIC } from '../utils/formatters';
+import { formatBeneficiaryCategories, formatDateMY, formatRM, maskIC } from '../utils/formatters';
 
 interface BeneficiaryHistoryModalProps {
   beneficiary: Beneficiary | null;
@@ -77,7 +77,7 @@ export const BeneficiaryHistoryModal: React.FC<BeneficiaryHistoryModalProps> = (
                 <span className="font-mono tabular-nums">
                   {maskIC(beneficiary.ic, maskIcLocal)}
                 </span>{' '}
-                · {beneficiary.category}
+                · {formatBeneficiaryCategories(beneficiary)}
                 {beneficiary.registrationSource === 'Penerima Tambahan / Walk-In'
                   ? ' · Penerima Tambahan / Walk-In'
                   : ''}

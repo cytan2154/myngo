@@ -16,8 +16,10 @@ import {
   buildWhatsAppUrl,
   copyTextToClipboard,
   extractMukim,
+  formatBeneficiaryCategories,
   formatDateMY,
   formatMalaysiaPhoneWA,
+  getBeneficiaryCategories,
   maskIC,
 } from '../utils/formatters';
 
@@ -32,6 +34,7 @@ interface WhatsAppBroadcastViewProps {
 }
 
 const SENT_STORAGE_KEY = 'amanahros_wa_sent_map_v1';
+const GROUP_SENT_STORAGE_KEY = 'amanahros_wa_group_sent_v1';
 
 function buildDefaultTemplate(): string {
   return `Assalamualaikum / Salam Sejahtera {nama},
@@ -51,6 +54,15 @@ Terima kasih dan jumpa anda di sana.`;
 function loadSentMap(): Record<string, Record<string, boolean>> {
   try {
     const raw = localStorage.getItem(SENT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadGroupSentMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(GROUP_SENT_STORAGE_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -78,10 +90,18 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
     activeCampaign?.whatsappGroupLink || ''
   );
   const [includeGroupInMsg, setIncludeGroupInMsg] = useState(true);
-  const [categoryFilter, setCategoryFilter] = useState<'Semua' | AsnafCategory>('Semua');
+  const [includeRecipientListInGroup, setIncludeRecipientListInGroup] = useState(true);
+  const [categoryFilters, setCategoryFilters] = useState<AsnafCategory[]>([]);
   const [mukimFilter, setMukimFilter] = useState<string>('Semua');
+
+  const toggleFilterCategory = (cat: AsnafCategory) => {
+    setCategoryFilters((prev) =>
+      prev.includes(cat) ? prev.filter((item) => item !== cat) : [...prev, cat]
+    );
+  };
   const [messageTemplate, setMessageTemplate] = useState<string>(buildDefaultTemplate);
   const [sentMap, setSentMap] = useState<Record<string, Record<string, boolean>>>(loadSentMap);
+  const [groupSentMap, setGroupSentMap] = useState<Record<string, string>>(loadGroupSentMap);
   const [focusedIc, setFocusedIc] = useState<string | null>(null);
 
   useEffect(() => {
@@ -91,6 +111,14 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
       // Ignore storage error
     }
   }, [sentMap]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GROUP_SENT_STORAGE_KEY, JSON.stringify(groupSentMap));
+    } catch {
+      // Ignore storage error
+    }
+  }, [groupSentMap]);
 
   useEffect(() => {
     if (!activeCampaign) return;
@@ -111,22 +139,20 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
 
   const filteredRecipients = useMemo(() => {
     return db.beneficiaries.filter((b) => {
-      const matchCat = categoryFilter === 'Semua' || b.category === categoryFilter;
+      const matchCat =
+        categoryFilters.length === 0 ||
+        categoryFilters.some((cf) => getBeneficiaryCategories(b).includes(cf));
       const matchMukim =
         mukimFilter === 'Semua' || extractMukim(b.address) === mukimFilter;
       return matchCat && matchMukim;
     });
-  }, [db.beneficiaries, categoryFilter, mukimFilter]);
+  }, [db.beneficiaries, categoryFilters, mukimFilter]);
 
   const currentSentForCampaign = activeCampaign ? sentMap[activeCampaign.id] || {} : {};
 
   const trimmedGroup = whatsappGroupLink.trim();
   const isGroupUrl = /^https?:\/\//i.test(trimmedGroup);
-  const groupOpenUrl = trimmedGroup
-    ? isGroupUrl
-      ? trimmedGroup
-      : `https://wa.me/${formatMalaysiaPhoneWA(trimmedGroup)}`
-    : '';
+  const groupDigits = !isGroupUrl ? formatMalaysiaPhoneWA(trimmedGroup) : '';
 
   const buildGroupLine = (): string => {
     if (!includeGroupInMsg || !trimmedGroup) return '';
@@ -135,8 +161,8 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
       : `No. Kumpulan / Pentadbir WhatsApp Aktiviti: ${trimmedGroup}\n`;
   };
 
-  const renderMessageFor = (recipientName: string): string => {
-    const groupLine = buildGroupLine();
+  const renderMessageFor = (recipientName: string, omitGroupLine = false): string => {
+    const groupLine = omitGroupLine ? '' : buildGroupLine();
     const hasPlaceholder = messageTemplate.includes('{kumpulan_whatsapp}');
     let rendered = messageTemplate
       .replaceAll('{nama}', recipientName)
@@ -153,6 +179,44 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
     return rendered;
   };
 
+  const buildGroupBroadcastMessage = (): string => {
+    let msg = renderMessageFor('Semua Penerima Bantuan', true).trim();
+    if (includeRecipientListInGroup && filteredRecipients.length > 0) {
+      const list = filteredRecipients
+        .map((b, i) => `${i + 1}. ${b.fullName} (${formatBeneficiaryCategories(b)})`)
+        .join('\n');
+      msg += `\n\n*Senarai Penerima (${filteredRecipients.length} orang):*\n${list}`;
+    }
+    return msg;
+  };
+
+  // True 1-click WhatsApp deep link: pre-fills the message automatically (NO copy/paste needed!)
+  // - Phone number: opens directly to that chat with pre-filled text (wa.me/<digits>?text=...)
+  // - Invite link / blank: opens WhatsApp share picker with pre-filled text so user just selects the NGO group and hits Send
+  const groupOneClickSendUrl = groupDigits
+    ? buildWhatsAppUrl(groupDigits, buildGroupBroadcastMessage())
+    : `https://api.whatsapp.com/send?text=${encodeURIComponent(buildGroupBroadcastMessage())}`;
+
+  const groupSentTimestamp = activeCampaign ? groupSentMap[activeCampaign.id] : undefined;
+
+  const handleGroupSendClicked = () => {
+    if (!activeCampaign) return;
+    const nowLabel = new Date().toLocaleTimeString('ms-MY', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const dateLabel = formatDateMY(new Date().toISOString().slice(0, 10));
+    setGroupSentMap((prev) => ({
+      ...prev,
+      [activeCampaign.id]: `${dateLabel}, ${nowLabel}`,
+    }));
+    onNotify(
+      groupDigits
+        ? 'Membuka WhatsApp terus dengan mesej siap diisi (tanpa salin & tampal).'
+        : 'Membuka WhatsApp dengan mesej siap diisi — pilih kumpulan aktiviti anda dan tekan Hantar.'
+    );
+  };
+
   const handleSaveCampaignDetails = () => {
     if (!activeCampaign) return;
     onUpdateCampaignMeta(activeCampaign.id, {
@@ -160,14 +224,6 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
       location: location.trim(),
       whatsappGroupLink: trimmedGroup || undefined,
     });
-  };
-
-  const handleCopyGroupMessage = async () => {
-    const msg = renderMessageFor('Semua Penerima Bantuan');
-    const ok = await copyTextToClipboard(msg);
-    if (ok) {
-      onNotify('Mesej hebahan untuk Kumpulan WhatsApp telah disalin.');
-    }
   };
 
   const markSent = (ic: string, isSent = true) => {
@@ -292,29 +348,32 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
               />
             </div>
 
-            {/* NGO WhatsApp Group Number / Invite Link */}
-            <div className="sm:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3.5">
+            {/* NGO WhatsApp Group — 1-Click Direct Send (No Copy/Paste) */}
+            <div className="sm:col-span-2 rounded-xl border border-emerald-300 bg-emerald-50/70 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
-                  <Users className="h-3.5 w-3.5 text-emerald-700" />
-                  Kumpulan WhatsApp Aktiviti (Pautan / Nombor NGO)
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                  <Users className="h-4 w-4 text-emerald-700" />
+                  Hantar Terus ke Kumpulan WhatsApp Aktiviti (Satu-Klik)
                 </label>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-emerald-900">
-                  <input
-                    type="checkbox"
-                    checked={includeGroupInMsg}
-                    onChange={(e) => setIncludeGroupInMsg(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-emerald-400 text-emerald-700 focus:ring-emerald-600"
-                  />
-                  Sertakan dalam mesej
-                </label>
+                {groupSentTimestamp ? (
+                  <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Dihantar · {groupSentTimestamp}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                    <Clock className="h-3.5 w-3.5" />
+                    Belum Dihantar
+                  </span>
+                )}
               </div>
-              <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+
+              <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                 <input
                   type="text"
                   value={whatsappGroupLink}
                   onChange={(e) => setWhatsappGroupLink(e.target.value)}
-                  placeholder="https://chat.whatsapp.com/... atau nombor kumpulan/pentadbir (012-...)"
+                  placeholder="No. WhatsApp Kumpulan / Admin (cth: 012-345 6789) atau pautan kumpulan"
                   className="flex-1 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                 />
                 <button
@@ -326,43 +385,107 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
                   Simpan
                 </button>
               </div>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900/80">
-                <span>
-                  Kongsi satu pautan/nombor kumpulan untuk menghimpunkan semua penerima aktiviti ini.
-                </span>
-                {groupOpenUrl && (
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-emerald-950">
+                <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={includeRecipientListInGroup}
+                    onChange={(e) => setIncludeRecipientListInGroup(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-emerald-500 text-emerald-700 focus:ring-emerald-600"
+                  />
+                  Sertakan senarai nama penerima ({filteredRecipients.length}) dalam mesej kumpulan
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={includeGroupInMsg}
+                    onChange={(e) => setIncludeGroupInMsg(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-emerald-500 text-emerald-700 focus:ring-emerald-600"
+                  />
+                  Sertakan no./pautan kumpulan dalam mesej individu
+                </label>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                <a
+                  href={groupOneClickSendUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleGroupSendClicked}
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-emerald-800"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {groupDigits
+                    ? 'Hantar Terus ke Kumpulan WhatsApp'
+                    : 'Hantar Satu-Klik ke Kumpulan WhatsApp'}
+                </a>
+
+                {isGroupUrl && (
                   <a
-                    href={groupOpenUrl}
+                    href={trimmedGroup}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-semibold text-emerald-800 underline hover:text-emerald-950"
+                    className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-emerald-300 bg-white px-3 py-2.5 text-xs font-medium text-emerald-900 hover:bg-emerald-100"
                   >
-                    {isGroupUrl ? 'Buka Kumpulan WhatsApp' : 'Hubungi Pentadbir Kumpulan'}
+                    Buka Pautan Kumpulan
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
               </div>
+
+              <p className="mt-2 text-[11px] leading-relaxed text-emerald-900/80">
+                Mesej diisi secara automatik terus dalam WhatsApp tanpa perlu salin &amp; tampal.
+                {groupDigits
+                  ? ` Terus ke nombor ${trimmedGroup}.`
+                  : ' Klik butang di atas untuk pilih kumpulan aktiviti anda dan terus tekan Hantar.'}
+              </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700">
-                Kategori Kelayakan
-              </label>
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value as 'Semua' | AsnafCategory)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-              >
-                <option value="Semua">Semua Kategori</option>
-                {ASNAF_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+            <div className="sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Kategori Kelayakan{' '}
+                  <span className="font-normal text-slate-500">
+                    (boleh tanda lebih daripada satu)
+                  </span>
+                </label>
+                {categoryFilters.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilters([])}
+                    className="text-xs font-medium text-teal-700 hover:text-teal-800"
+                  >
+                    Semua ({categoryFilters.length} dipilih)
+                  </button>
+                )}
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {ASNAF_CATEGORIES.map((cat) => {
+                  const checked = categoryFilters.includes(cat);
+                  return (
+                    <label
+                      key={cat}
+                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors ${
+                        checked
+                          ? 'border-teal-700 bg-teal-50 text-teal-950'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleFilterCategory(cat)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span className="truncate">{cat}</span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-700">Mukim / Kawasan</label>
               <select
                 value={mukimFilter}
@@ -384,7 +507,7 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
             <button
               type="button"
               onClick={handleCopyAllNumbersAndMessage}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
             >
               <Copy className="h-3.5 w-3.5" />
               Salin Semua Nombor &amp; Mesej
@@ -392,17 +515,8 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
 
             <button
               type="button"
-              onClick={handleCopyGroupMessage}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              Salin Mesej untuk Kumpulan
-            </button>
-
-            <button
-              type="button"
               onClick={handleCopyNumbersOnly}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
             >
               Salin Nombor Sahaja
             </button>
@@ -549,7 +663,7 @@ export const WhatsAppBroadcastView: React.FC<WhatsAppBroadcastViewProps> = ({
                         <p className="font-medium text-slate-900">{b.fullName}</p>
                         <p className="mt-0.5 text-xs text-slate-500">
                           <span className="font-mono tabular-nums">{maskIC(b.ic, pdpaMode)}</span> ·{' '}
-                          {b.category} · {extractMukim(b.address)}
+                          {formatBeneficiaryCategories(b)} · {extractMukim(b.address)}
                         </p>
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
